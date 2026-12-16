@@ -18,6 +18,9 @@ static constexpr bool LOCK_PER_EDGE = true;
 static constexpr bool LOCK_PER_EDGE = false;
 #endif
 static constexpr int32_t EDGE_LOCK_US = 50;
+// Late edges in a mark's first periods (slow first pass from flash) catch up with runt pulses, as before #22453;
+// only after this are periods skipped, so the burst keeps its pulse count
+static constexpr int32_t MARK_CATCH_UP_US = 100;
 
 void RemoteTransmitterComponent::setup() {
   this->pin_->setup();
@@ -73,13 +76,14 @@ void RemoteTransmitterComponent::mark_(uint32_t on_time, uint32_t off_time, uint
   this->write_at_target_(true);
 
   const uint32_t target = this->target_time_ + usec;
+  const uint32_t mark_start = this->target_time_;
   if (this->carrier_duty_percent_ < 100 && (on_time > 0 || off_time > 0)) {
     while (true) {  // Modulate with carrier frequency
       // When an interrupt made the falling edge late by a whole period or more, skip the periods it used up
       // instead of catching up with runt pulses. Computed once from one timestamp; lateness under a period
       // (call overhead at a fast carrier) and an on time that rounds to 0 are left alone. With a frame lock no
       // interrupt can delay an edge, so the check is compiled out there.
-      if (LOCK_PER_EDGE && on_time > 0) {
+      if (LOCK_PER_EDGE && on_time > 0 && (int32_t) (this->target_time_ - mark_start) >= MARK_CATCH_UP_US) {
         const uint32_t period = on_time + off_time;
         const uint32_t late = micros() - (this->target_time_ + on_time);
         if ((int32_t) late >= (int32_t) period)
